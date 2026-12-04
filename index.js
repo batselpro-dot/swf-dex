@@ -1,12 +1,12 @@
-const { 
-    Client, 
-    GatewayIntentBits, 
-    EmbedBuilder, 
-    ActionRowBuilder, 
-    ButtonBuilder, 
-    ButtonStyle, 
-    ModalBuilder, 
-    TextInputBuilder, 
+const {
+    Client,
+    GatewayIntentBits,
+    EmbedBuilder,
+    ActionRowBuilder,
+    ButtonBuilder,
+    ButtonStyle,
+    ModalBuilder,
+    TextInputBuilder,
     TextInputStyle,
     REST,
     Routes,
@@ -79,9 +79,8 @@ setInterval(() => {
 function getConfig(guildId) {
     if (!configsPorServidor[guildId]) {
         configsPorServidor[guildId] = {
-            modo: 'mensajes',
-            limiteMensajes: 25,
-            contadorActual: 0,
+            modo: 'probabilidad',
+            probabilidadSpawn: 5,
             tiempoMin: 30,
             tiempoMax: 3600,
             canalesPermitidos: [],
@@ -111,12 +110,32 @@ async function lanzarSwimmerEspecifico(channel, personaje) {
     await channel.send({ embeds: [embedSpawn], components: [fila] });
 }
 
+function iniciarLoopTiempo(guildId) {
+    if (timersTiempo[guildId]) clearTimeout(timersTiempo[guildId]);
+    const config = getConfig(guildId);
+    if (config.modo !== 'tiempo') return;
+
+    const tiempoEsperaMs = Math.floor(Math.random() * (config.tiempoMax - config.tiempoMin + 1) + config.tiempoMin) * 1000;
+
+    timersTiempo[guildId] = setTimeout(async () => {
+        if (config.ultimoCanalActivo && config.modo === 'tiempo') {
+            try {
+                const canal = await client.channels.fetch(config.ultimoCanalActivo);
+                if (canal) await lanzarSwimmerEspecifico(canal, null);
+            } catch (e) {
+                console.error("Error al spawnear por tiempo:", e);
+            }
+        }
+        iniciarLoopTiempo(guildId);
+    }, tiempoEsperaMs);
+}
+
 const commands = [
     new SlashCommandBuilder().setName('inventario').setDescription('Muestra tus Swimmers atrapados'),
     new SlashCommandBuilder().setName('dex').setDescription('Muestra la lista de todos los Swimmers disponibles'),
-    new SlashCommandBuilder().setName('progreso').setDescription('Muestra cuántos mensajes van para el siguiente personaje'),
+    new SlashCommandBuilder().setName('progreso').setDescription('Muestra la probabilidad actual de aparición por mensaje'),
     new SlashCommandBuilder().setName('ayuda').setDescription('Muestra la lista de comandos disponibles del bot'),
-    
+
     new SlashCommandBuilder().setName('saldoburbujas').setDescription('Muestra tu saldo de burbujas disponibles'),
     new SlashCommandBuilder()
         .setName('regaloburbujas')
@@ -164,15 +183,21 @@ const commands = [
                         .setDescription('Selecciona el modo')
                         .setRequired(true)
                         .addChoices(
-                            { name: 'Modo Mensaje', value: 'mensajes' },
+                            { name: 'Modo Probabilidad', value: 'probabilidad' },
                             { name: 'Modo Tiempo', value: 'tiempo' }
                         )
                 )
         )
         .addSubcommand(sub =>
-            sub.setName('messages')
-                .setDescription('Define mensajes entre spawns (10-100)')
-                .addIntegerOption(opt => opt.setName('messages').setDescription('Cantidad').setRequired(true).setMinValue(10).setMaxValue(100))
+            sub.setName('probability')
+                .setDescription('Define la probabilidad de aparición por mensaje (1% - 15%)')
+                .addIntegerOption(opt =>
+                    opt.setName('probability')
+                        .setDescription('Porcentaje de probabilidad (1 a 15)')
+                        .setRequired(true)
+                        .setMinValue(1)
+                        .setMaxValue(15)
+                )
         )
         .addSubcommand(sub =>
             sub.setName('randomtime')
@@ -216,10 +241,9 @@ client.on('messageCreate', async (message) => {
     if (config.canalesBloqueados.includes(message.channel.id)) return;
     if (config.canalesPermitidos.length > 0 && !config.canalesPermitidos.includes(message.channel.id)) return;
 
-    if (config.modo === 'mensajes') {
-        config.contadorActual++;
-        if (config.contadorActual >= config.limiteMensajes) {
-            config.contadorActual = 0;
+    if (config.modo === 'probabilidad') {
+        const tiro = Math.random() * 100;
+        if (tiro < config.probabilidadSpawn) {
             await lanzarSwimmerEspecifico(message.channel, null);
         }
     }
@@ -238,7 +262,7 @@ client.on('interactionCreate', async (interaction) => {
                     .setDescription('Lista de comandos disponibles para todos los usuarios y administradores:')
                     .addFields(
                         { name: '🫧 Economía', value: '`/saldoburbujas` - Revisa tus burbujas\n`/regaloburbujas` - Regala burbujas\n`/recompensadiaria` - Recompensa diaria' },
-                        { name: '🛒 Tienda y Colección', value: '`/shop` - Abre la tienda limitada\n`/nextrestock` - Próximo restock\n`/inventario` - Tus personajes\n`/dex` - Lista de Swimmers\n`/progreso` - Mensajes para el siguiente spawn\n`/venderswimmer` - Vende un Swimmer' },
+                        { name: '🛒 Tienda y Colección', value: '`/shop` - Abre la tienda limitada\n`/nextrestock` - Próximo restock\n`/inventario` - Tus personajes\n`/dex` - Lista de Swimmers\n`/progreso` - Probabilidad actual de spawn\n`/venderswimmer` - Vende un Swimmer' },
                         { name: '⛏️ Minijuegos', value: '`/minas` - Minería de minerales\n`/ruleta` - Giro semanal' },
                         { name: '⚙️ Administración', value: '`/config` - Configura el bot\n`/spawnswimmer` - Spawn manual' }
                     )
@@ -285,7 +309,7 @@ client.on('interactionCreate', async (interaction) => {
                 balances[userId] = (balances[userId] || 0) + recompensa;
                 cooldowns.diario[userId] = ahora;
 
-                return await interaction.reply(`🎉 ¡Has reclamado tu recompensa diaria y recibido **${recompensa}** 🫧!`);
+                                return await interaction.reply(`🎉 ¡Has reclamado tu recompensa diaria y recibido **${recompensa}** 🫧!`);
             }
 
             if (interaction.commandName === 'dex') {
@@ -311,7 +335,7 @@ client.on('interactionCreate', async (interaction) => {
                 if (config.modo === 'tiempo') {
                     return await interaction.reply({ content: "El servidor está configurado en **Modo Tiempo** aleatorio.", ephemeral: true });
                 }
-                return await interaction.reply({ content: `Progreso: **${config.contadorActual}/${config.limiteMensajes}** mensajes.`, ephemeral: true });
+                return await interaction.reply({ content: `Modo **Probabilidad**: **${config.probabilidadSpawn}%** de aparición por mensaje.`, ephemeral: true });
             }
 
             if (interaction.commandName === 'shop') {
@@ -464,13 +488,18 @@ client.on('interactionCreate', async (interaction) => {
                 if (subcommand === 'mode') {
                     const nuevoModo = interaction.options.getString('mode');
                     config.modo = nuevoModo;
-                    return await interaction.editReply({ content: `✅ Modo actualizado a: **${nuevoModo === 'mensajes' ? 'Modo Mensaje' : 'Modo Tiempo'}**` });
+                    if (nuevoModo === 'tiempo') {
+                        iniciarLoopTiempo(interaction.guild.id);
+                    } else if (timersTiempo[interaction.guild.id]) {
+                        clearTimeout(timersTiempo[interaction.guild.id]);
+                    }
+                    return await interaction.editReply({ content: `✅ Modo actualizado a: **${nuevoModo === 'probabilidad' ? 'Modo Probabilidad' : 'Modo Tiempo'}**` });
                 }
 
-                if (subcommand === 'messages') {
-                    const cantidad = interaction.options.getInteger('messages');
-                    config.limiteMensajes = cantidad;
-                    return await interaction.editReply({ content: `✅ Límite de mensajes actualizado a: **${cantidad}**` });
+                if (subcommand === 'probability') {
+                    const prob = interaction.options.getInteger('probability');
+                    config.probabilidadSpawn = prob;
+                    return await interaction.editReply({ content: `✅ Probabilidad de aparición por mensaje actualizada a: **${prob}%**` });
                 }
 
                 if (subcommand === 'randomtime') {
@@ -483,6 +512,9 @@ client.on('interactionCreate', async (interaction) => {
 
                     config.tiempoMin = min;
                     config.tiempoMax = max;
+                    if (config.modo === 'tiempo') {
+                        iniciarLoopTiempo(interaction.guild.id);
+                    }
                     return await interaction.editReply({ content: `✅ Rango de tiempo configurado: **${min}s** a **${max}s**.` });
                 }
 
