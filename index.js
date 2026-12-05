@@ -13,11 +13,14 @@ const {
     SlashCommandBuilder,
     PermissionFlagsBits,
     AttachmentBuilder,
-    ChannelType
+    ChannelType,
+    MessageFlags
 } = require('discord.js');
 const fs = require('node:fs');
 const path = require('node:path');
 const http = require('http');
+
+const EPHEMERAL_FLAG = MessageFlags?.Ephemeral ?? 64;
 
 const client = new Client({
     intents: [
@@ -25,6 +28,19 @@ const client = new Client({
         GatewayIntentBits.GuildMessages,
         GatewayIntentBits.MessageContent
     ]
+});
+
+// Evita que un error de red o de interacción mate el proceso completo
+client.on('error', (err) => {
+    console.error('[Client Error]:', err?.message || err);
+});
+
+process.on('unhandledRejection', (reason) => {
+    console.error('[Unhandled Rejection]:', reason);
+});
+
+process.on('uncaughtException', (err) => {
+    console.error('[Uncaught Exception]:', err);
 });
 
 // Símbolos subidos directamente en la raíz del repositorio (junto a index.js)
@@ -76,6 +92,34 @@ function obtenerAdjuntoSimbolo(nombreSwimmer) {
         url: `attachment://${archivo}`,
         attachment: new AttachmentBuilder(rutaCompleta, { name: archivo })
     };
+}
+
+async function responderSeguro(interaction, payload) {
+    try {
+        if (interaction.replied || interaction.deferred) {
+            return await interaction.editReply(payload);
+        }
+        return await interaction.reply(payload);
+    } catch (err) {
+        if (err?.code !== 10062) {
+            console.error('[Error respondiendo interacción]:', err?.message || err);
+        }
+        return null;
+    }
+}
+
+async function deferirSeguro(interaction, ephemeral = false) {
+    try {
+        if (!interaction.deferred && !interaction.replied) {
+            await interaction.deferReply(ephemeral ? { flags: EPHEMERAL_FLAG } : {});
+        }
+        return true;
+    } catch (err) {
+        if (err?.code !== 10062) {
+            console.error('[Error en deferReply]:', err?.message || err);
+        }
+        return false;
+    }
 }
 
 const personajesSWF = [
@@ -295,7 +339,7 @@ const commands = [
         )
 ].map(command => command.toJSON());
 
-client.on('clientReady', async () => {
+client.once('clientReady', async () => {
     console.log(`¡Bot iniciado como ${client.user.tag}!`);
     const rest = new REST({ version: '10' }).setToken(process.env.DISCORD_TOKEN);
     try {
@@ -318,7 +362,9 @@ client.on('messageCreate', async (message) => {
     if (config.modo === 'probabilidad') {
         const tiro = Math.random() * 100;
         if (tiro < config.probabilidadSpawn) {
-            await lanzarSwimmerEspecifico(message.channel, null);
+            await lanzarSwimmerEspecifico(message.channel, null).catch((err) => {
+                console.error('Error al lanzar swimmer por probabilidad:', err);
+            });
         }
     }
 });
@@ -328,8 +374,8 @@ client.on('interactionCreate', async (interaction) => {
     const userId = String(interaction.user.id);
     const config = getConfig(interaction.guild.id);
 
-    if (interaction.isChatInputCommand()) {
-        try {
+    try {
+        if (interaction.isChatInputCommand()) {
             if (interaction.commandName === 'ayuda') {
                 const embedAyuda = new EmbedBuilder()
                     .setTitle('📖 Menú de Ayuda - SwF-Dex')
@@ -341,12 +387,12 @@ client.on('interactionCreate', async (interaction) => {
                         { name: '⚙️ Administración', value: '`/config` - Configura el bot\n`/spawnswimmer` - Spawn manual' }
                     )
                     .setColor('#0099ff');
-                return await interaction.reply({ embeds: [embedAyuda] });
+                return await responderSeguro(interaction, { embeds: [embedAyuda] });
             }
 
             if (interaction.commandName === 'saldoburbujas') {
                 const saldo = balances[userId] || 0;
-                return await interaction.reply({ content: `🫧 Tienes **${saldo}** burbujas en tu cuenta.`, ephemeral: true });
+                return await responderSeguro(interaction, { content: `🫧 Tienes **${saldo}** burbujas en tu cuenta.`, flags: EPHEMERAL_FLAG });
             }
 
             if (interaction.commandName === 'regaloburbujas') {
@@ -355,18 +401,18 @@ client.on('interactionCreate', async (interaction) => {
                 const targetId = String(targetUser.id);
 
                 if (targetId === userId) {
-                    return await interaction.reply({ content: "❌ No puedes regalarte burbujas a ti mismo.", ephemeral: true });
+                    return await responderSeguro(interaction, { content: "❌ No puedes regalarte burbujas a ti mismo.", flags: EPHEMERAL_FLAG });
                 }
 
                 const saldoActual = balances[userId] || 0;
                 if (saldoActual < cantidad) {
-                    return await interaction.reply({ content: `❌ No tienes suficientes burbujas. Tu saldo es **${saldoActual}** 🫧.`, ephemeral: true });
+                    return await responderSeguro(interaction, { content: `❌ No tienes suficientes burbujas. Tu saldo es **${saldoActual}** 🫧.`, flags: EPHEMERAL_FLAG });
                 }
 
                 balances[userId] = saldoActual - cantidad;
                 balances[targetId] = (balances[targetId] || 0) + cantidad;
 
-                return await interaction.reply(`🎁 Has regalado **${cantidad}** 🫧 a ${targetUser}.`);
+                return await responderSeguro(interaction, `🎁 Has regalado **${cantidad}** 🫧 a ${targetUser}.`);
             }
 
             if (interaction.commandName === 'recompensadiaria') {
@@ -376,40 +422,40 @@ client.on('interactionCreate', async (interaction) => {
 
                 if (ahora - ultimoUso < unDia) {
                     const restante = Math.ceil((unDia - (ahora - ultimoUso)) / 3600000);
-                    return await interaction.reply({ content: `⏳ Ya reclamaste tu recompensa hoy. Vuelve en **${restante}** hora(s).`, ephemeral: true });
+                    return await responderSeguro(interaction, { content: `⏳ Ya reclamaste tu recompensa hoy. Vuelve en **${restante}** hora(s).`, flags: EPHEMERAL_FLAG });
                 }
 
                 const recompensa = Math.floor(Math.random() * 91) + 10;
                 balances[userId] = (balances[userId] || 0) + recompensa;
                 cooldowns.diario[userId] = ahora;
 
-                return await interaction.reply(`🎉 ¡Has reclamado tu recompensa diaria y recibido **${recompensa}** 🫧!`);
+                return await responderSeguro(interaction, `🎉 ¡Has reclamado tu recompensa diaria y recibido **${recompensa}** 🫧!`);
             }
 
             if (interaction.commandName === 'dex') {
                 const listaDex = personajesSWF.map(p => `• **${p.nombre}** (${p.raridad})`).join('\n');
                 const embed = new EmbedBuilder().setTitle('SwF-Dex - Coleccionables').setDescription(listaDex).setColor('#0099ff');
-                return await interaction.reply({ embeds: [embed] });
+                return await responderSeguro(interaction, { embeds: [embed] });
             }
 
             if (interaction.commandName === 'inventario') {
                 const lista = inventarios[userId];
                 if (!lista || lista.length === 0) {
-                    return await interaction.reply({ content: "Todavía no has atrapado ningún Swimmer.", ephemeral: true });
+                    return await responderSeguro(interaction, { content: "Todavía no has atrapado ningún Swimmer.", flags: EPHEMERAL_FLAG });
                 }
                 const conteo = {};
                 lista.forEach(p => { conteo[p.nombre] = (conteo[p.nombre] || 0) + 1; });
                 const texto = Object.entries(conteo).map(([nombre, cant]) => `• **${nombre}** x${cant}`).join('\n');
 
                 const embed = new EmbedBuilder().setTitle(`Inventario de ${interaction.user.username}`).setDescription(texto).setColor('#00ff88');
-                return await interaction.reply({ embeds: [embed] });
+                return await responderSeguro(interaction, { embeds: [embed] });
             }
 
             if (interaction.commandName === 'progreso') {
                 if (config.modo === 'tiempo') {
-                    return await interaction.reply({ content: "El servidor está configurado en **Modo Tiempo** aleatorio.", ephemeral: true });
+                    return await responderSeguro(interaction, { content: "El servidor está configurado en **Modo Tiempo** aleatorio.", flags: EPHEMERAL_FLAG });
                 }
-                return await interaction.reply({ content: `Modo **Probabilidad**: **${config.probabilidadSpawn}%** de aparición por mensaje.`, ephemeral: true });
+                return await responderSeguro(interaction, { content: `Modo **Probabilidad**: **${config.probabilidadSpawn}%** de aparición por mensaje.`, flags: EPHEMERAL_FLAG });
             }
 
             if (interaction.commandName === 'shop') {
@@ -433,7 +479,7 @@ client.on('interactionCreate', async (interaction) => {
                     );
                 });
 
-                return await interaction.reply({ embeds: [embed], components: [row] });
+                return await responderSeguro(interaction, { embeds: [embed], components: [row] });
             }
 
             if (interaction.commandName === 'nextrestock') {
@@ -441,7 +487,7 @@ client.on('interactionCreate', async (interaction) => {
                 const horasRestantes = tiempoRestanteMs / 3600000;
 
                 if (horasRestantes > 5) {
-                    return await interaction.reply({ content: "⏳ Este comando solo funciona cuando faltan **5 horas o menos** para el siguiente restock.", ephemeral: true });
+                    return await responderSeguro(interaction, { content: "⏳ Este comando solo funciona cuando faltan **5 horas o menos** para el siguiente restock.", flags: EPHEMERAL_FLAG });
                 }
 
                 const embed = new EmbedBuilder()
@@ -452,7 +498,7 @@ client.on('interactionCreate', async (interaction) => {
                     embed.addFields({ name: `${item.nombre} (${item.raridad})`, value: `Valor: **${item.valor}** 🫧 | Stock: **${item.stock}**`, inline: true });
                 });
 
-                return await interaction.reply({ embeds: [embed], ephemeral: true });
+                return await responderSeguro(interaction, { embeds: [embed], flags: EPHEMERAL_FLAG });
             }
 
             if (interaction.commandName === 'minas') {
@@ -462,7 +508,7 @@ client.on('interactionCreate', async (interaction) => {
 
                 if (ahora - ultimoUso < cooldownMs) {
                     const horas = Math.ceil((cooldownMs - (ahora - ultimoUso)) / 3600000);
-                    return await interaction.reply({ content: `⏳ Tus picos están cansados. Vuelve a minar en **${horas}** hora(s).`, ephemeral: true });
+                    return await responderSeguro(interaction, { content: `⏳ Tus picos están cansados. Vuelve a minar en **${horas}** hora(s).`, flags: EPHEMERAL_FLAG });
                 }
 
                 cooldowns.minas[userId] = ahora;
@@ -474,7 +520,7 @@ client.on('interactionCreate', async (interaction) => {
                 client.sesionesMinas = client.sesionesMinas || {};
                 client.sesionesMinas[userId] = { clicks: 0, ultimosMinerales: [] };
 
-                return await interaction.reply({ content: "⛏️ **¡Sesión de minería iniciada!** Haz clic en el botón de abajo hasta completar los 75 clicks.", components: [row], ephemeral: true });
+                return await responderSeguro(interaction, { content: "⛏️ **¡Sesión de minería iniciada!** Haz clic en el botón de abajo hasta completar los 75 clicks.", components: [row], flags: EPHEMERAL_FLAG });
             }
 
             if (interaction.commandName === 'ruleta') {
@@ -483,7 +529,7 @@ client.on('interactionCreate', async (interaction) => {
                 const cooldownRuleta = 7 * 24 * 3600 * 1000;
 
                 if (ahora - ultimoUso < cooldownRuleta) {
-                    return await interaction.reply({ content: "⏳ La ruleta solo se puede girar una vez cada **7 días**.", ephemeral: true });
+                    return await responderSeguro(interaction, { content: "⏳ La ruleta solo se puede girar una vez cada **7 días**.", flags: EPHEMERAL_FLAG });
                 }
 
                 cooldowns.ruleta[userId] = ahora;
@@ -512,7 +558,7 @@ client.on('interactionCreate', async (interaction) => {
                     buffsSuerte[userId] = ahora + 24 * 3600 * 1000;
                 }
 
-                return await interaction.reply(`🎰 ¡La ruleta giró y cayó en **${premioGana.emoji}**! Premio obtenido: **${textoPremio}**.`);
+                return await responderSeguro(interaction, `🎰 ¡La ruleta giró y cayó en **${premioGana.emoji}**! Premio obtenido: **${textoPremio}**.`);
             }
 
             if (interaction.commandName === 'venderswimmer') {
@@ -521,28 +567,29 @@ client.on('interactionCreate', async (interaction) => {
                 const index = lista.findIndex(p => p.nombre.toLowerCase() === nombreTarget.toLowerCase());
 
                 if (index === -1) {
-                    return await interaction.reply({ content: "❌ No tienes ese Swimmer en tu inventario.", ephemeral: true });
+                    return await responderSeguro(interaction, { content: "❌ No tienes ese Swimmer en tu inventario.", flags: EPHEMERAL_FLAG });
                 }
 
                 const swimmerVendido = lista.splice(index, 1)[0];
                 const valorVenta = Math.floor(swimmerVendido.valor * 0.75);
                 balances[userId] = (balances[userId] || 0) + valorVenta;
 
-                return await interaction.reply(`💰 Has vendido a **${swimmerVendido.nombre}** por **${valorVenta}** 🫧 (75% de su valor).`);
+                return await responderSeguro(interaction, `💰 Has vendido a **${swimmerVendido.nombre}** por **${valorVenta}** 🫧 (75% de su valor).`);
             }
 
             if (interaction.commandName === 'spawnswimmer') {
-                await interaction.deferReply({ ephemeral: true });
+                const deferido = await deferirSeguro(interaction, true);
+                if (!deferido) return;
 
                 const nombreTarget = interaction.options.getString('swimmer');
                 const cantidad = Math.min(Math.max(interaction.options.getInteger('amount') || 1, 1), 10);
 
                 const personajeSeleccionado = personajesSWF.find(p => p.nombre.toLowerCase() === nombreTarget.toLowerCase());
                 if (!personajeSeleccionado) {
-                    return await interaction.editReply({ content: "❌ Swimmer no encontrado." });
+                    return await responderSeguro(interaction, { content: "❌ Swimmer no encontrado." });
                 }
 
-                await interaction.editReply({ content: `✅ Generando **${cantidad}** aparición(es) de **${personajeSeleccionado.nombre}**...` });
+                await responderSeguro(interaction, { content: `✅ Generando **${cantidad}** aparición(es) de **${personajeSeleccionado.nombre}**...` });
 
                 for (let i = 0; i < cantidad; i++) {
                     await lanzarSwimmerEspecifico(interaction.channel, personajeSeleccionado);
@@ -550,11 +597,12 @@ client.on('interactionCreate', async (interaction) => {
                         await new Promise(resolve => setTimeout(resolve, 1500));
                     }
                 }
-                return await interaction.editReply({ content: `✅ Listo: se generaron **${cantidad}** aparición(es) de **${personajeSeleccionado.nombre}**.` });
+                return await responderSeguro(interaction, { content: `✅ Listo: se generaron **${cantidad}** aparición(es) de **${personajeSeleccionado.nombre}**.` });
             }
 
             if (interaction.commandName === 'config') {
-                await interaction.deferReply({ ephemeral: true });
+                const deferido = await deferirSeguro(interaction, true);
+                if (!deferido) return;
 
                 const subcommandGroup = interaction.options.getSubcommandGroup(false);
                 const subcommand = interaction.options.getSubcommand();
@@ -567,13 +615,13 @@ client.on('interactionCreate', async (interaction) => {
                     } else if (timersTiempo[interaction.guild.id]) {
                         clearTimeout(timersTiempo[interaction.guild.id]);
                     }
-                    return await interaction.editReply({ content: `✅ Modo actualizado a: **${nuevoModo === 'probabilidad' ? 'Modo Probabilidad' : 'Modo Tiempo'}**` });
+                    return await responderSeguro(interaction, { content: `✅ Modo actualizado a: **${nuevoModo === 'probabilidad' ? 'Modo Probabilidad' : 'Modo Tiempo'}**` });
                 }
 
                 if (subcommand === 'probability') {
                     const prob = interaction.options.getInteger('probability');
                     config.probabilidadSpawn = prob;
-                    return await interaction.editReply({ content: `✅ Probabilidad de aparición por mensaje actualizada a: **${prob}%**` });
+                    return await responderSeguro(interaction, { content: `✅ Probabilidad de aparición por mensaje actualizada a: **${prob}%**` });
                 }
 
                 if (subcommand === 'randomtime') {
@@ -581,7 +629,7 @@ client.on('interactionCreate', async (interaction) => {
                     const max = interaction.options.getInteger('mayortime');
 
                     if (min >= max) {
-                        return await interaction.editReply({ content: "❌ El tiempo mínimo debe ser menor al tiempo máximo." });
+                        return await responderSeguro(interaction, { content: "❌ El tiempo mínimo debe ser menor al tiempo máximo." });
                     }
 
                     config.tiempoMin = min;
@@ -589,13 +637,13 @@ client.on('interactionCreate', async (interaction) => {
                     if (config.modo === 'tiempo') {
                         iniciarLoopTiempo(interaction.guild.id);
                     }
-                    return await interaction.editReply({ content: `✅ Rango de tiempo configurado: **${min}s** a **${max}s**.` });
+                    return await responderSeguro(interaction, { content: `✅ Rango de tiempo configurado: **${min}s** a **${max}s**.` });
                 }
 
                 if (subcommandGroup === 'zone') {
                     const selectedChannel = interaction.options.getChannel('channel');
                     if (!selectedChannel) {
-                        return await interaction.editReply({ content: "❌ Debes seleccionar un canal válido." });
+                        return await responderSeguro(interaction, { content: "❌ Debes seleccionar un canal válido." });
                     }
 
                     if (subcommand === 'approved') {
@@ -603,7 +651,7 @@ client.on('interactionCreate', async (interaction) => {
                         if (!config.canalesPermitidos.includes(selectedChannel.id)) {
                             config.canalesPermitidos.push(selectedChannel.id);
                         }
-                        return await interaction.editReply({ content: `✅ Canal ${selectedChannel} agregado a los canales autorizados.` });
+                        return await responderSeguro(interaction, { content: `✅ Canal ${selectedChannel} agregado a los canales autorizados.` });
                     }
 
                     if (subcommand === 'denied') {
@@ -611,140 +659,149 @@ client.on('interactionCreate', async (interaction) => {
                         if (!config.canalesBloqueados.includes(selectedChannel.id)) {
                             config.canalesBloqueados.push(selectedChannel.id);
                         }
-                        return await interaction.editReply({ content: `✅ Canal ${selectedChannel} agregado a los canales denegados.` });
+                        return await responderSeguro(interaction, { content: `✅ Canal ${selectedChannel} agregado a los canales denegados.` });
                     }
                 }
             }
-        } catch (err) {
-            console.error("Error ejecutando comando:", err);
-            if (interaction.deferred) {
-                await interaction.editReply({ content: "❌ Ocurrió un error al procesar este comando." }).catch(() => {});
-            } else if (!interaction.replied) {
-                await interaction.reply({ content: "❌ Ocurrió un error al procesar este comando.", ephemeral: true }).catch(() => {});
-            }
-        }
-    }
-
-    if (interaction.isButton()) {
-        if (interaction.customId === 'btn_catch') {
-            if (!personajeActual) {
-                return await interaction.reply({ content: "Este Swimmer ya fue atrapado o desapareció.", ephemeral: true });
-            }
-            const modal = new ModalBuilder().setCustomId('modal_catch').setTitle('¡Atrapa al Swimmer!');
-            const campoNombre = new TextInputBuilder().setCustomId('input_nombre').setLabel("¿Cuál es el nombre de este Swimmer?").setStyle(TextInputStyle.Short).setRequired(true);
-            modal.addComponents(new ActionRowBuilder().addComponents(campoNombre));
-            return await interaction.showModal(modal);
         }
 
-        if (interaction.customId.startsWith('comprar_item_')) {
-            const index = parseInt(interaction.customId.split('_')[2]);
-            const item = tiendaActual.items[index];
-            const saldo = balances[userId] || 0;
-
-            if (item.stock <= 0) {
-                return await interaction.reply({ content: "❌ Este artículo ya no tiene stock.", ephemeral: true });
-            }
-            if (saldo < item.valor) {
-                return await interaction.reply({ content: `❌ No tienes suficientes burbujas. Necesitas **${item.valor}** 🫧.`, ephemeral: true });
-            }
-
-            balances[userId] -= item.valor;
-            item.stock--;
-
-            if (!inventarios[userId]) inventarios[userId] = [];
-            inventarios[userId].push({ nombre: item.nombre, imagen: item.imagen, raridad: item.raridad, valor: item.valor });
-
-            return await interaction.update({ content: `✅ ¡Has comprado a **${item.nombre}** por **${item.valor}** 🫧!` });
-        }
-
-        if (interaction.customId === 'btn_minar') {
-            client.sesionesMinas = client.sesionesMinas || {};
-            const sesion = client.sesionesMinas[userId];
-            if (!sesion || sesion.clicks >= 75) {
-                return await interaction.reply({ content: "❌ Sesión de minería finalizada.", ephemeral: true });
+        if (interaction.isButton()) {
+            if (interaction.customId === 'btn_catch') {
+                if (!personajeActual) {
+                    return await responderSeguro(interaction, { content: "Este Swimmer ya fue atrapado o desapareció.", flags: EPHEMERAL_FLAG });
+                }
+                const modal = new ModalBuilder().setCustomId('modal_catch').setTitle('¡Atrapa al Swimmer!');
+                const campoNombre = new TextInputBuilder().setCustomId('input_nombre').setLabel("¿Cuál es el nombre de este Swimmer?").setStyle(TextInputStyle.Short).setRequired(true);
+                modal.addComponents(new ActionRowBuilder().addComponents(campoNombre));
+                return await interaction.showModal(modal).catch((err) => {
+                    if (err?.code !== 10062) console.error('[Error modal catch]:', err?.message || err);
+                });
             }
 
-            sesion.clicks++;
+            if (interaction.customId.startsWith('comprar_item_')) {
+                const index = parseInt(interaction.customId.split('_')[2]);
+                const item = tiendaActual.items[index];
+                const saldo = balances[userId] || 0;
 
-            const minerales = [
-                { nombre: "Antimateria", recompensa: 10000, prob: 0.0000007 },
-                { nombre: "Diamante", recompensa: 1000, prob: 0.25 },
-                { nombre: "Oro", recompensa: 500, prob: 0.75 },
-                { nombre: "Plata", recompensa: 250, prob: 1 },
-                { nombre: "Bronce", recompensa: 100, prob: 2 },
-                { nombre: "Amatista", recompensa: 50, prob: 3 },
-                { nombre: "Esmeralda", recompensa: 30, prob: 4.4 },
-                { nombre: "Rubí", recompensa: 25, prob: 5 },
-                { nombre: "Cobre", recompensa: 10, prob: 10 },
-                { nombre: "Carbón", recompensa: 2, prob: 20 }
-            ];
+                if (!item) {
+                    return await responderSeguro(interaction, { content: "❌ Artículo no disponible.", flags: EPHEMERAL_FLAG });
+                }
+                if (item.stock <= 0) {
+                    return await responderSeguro(interaction, { content: "❌ Este artículo ya no tiene stock.", flags: EPHEMERAL_FLAG });
+                }
+                if (saldo < item.valor) {
+                    return await responderSeguro(interaction, { content: `❌ No tienes suficientes burbujas. Necesitas **${item.valor}** 🫧.`, flags: EPHEMERAL_FLAG });
+                }
 
-            let minEncontrado = null;
-            const rand = Math.random() * 100;
-            let acumulado = 0;
+                balances[userId] -= item.valor;
+                item.stock--;
 
-            for (const m of minerales) {
-                acumulado += m.prob;
-                if (rand <= acumulado) {
-                    if (!sesion.ultimosMinerales.includes(m.nombre)) {
-                        minEncontrado = m;
-                        break;
+                if (!inventarios[userId]) inventarios[userId] = [];
+                inventarios[userId].push({ nombre: item.nombre, imagen: item.imagen, raridad: item.raridad, valor: item.valor });
+
+                return await interaction.update({ content: `✅ ¡Has comprado a **${item.nombre}** por **${item.valor}** 🫧!` }).catch((err) => {
+                    if (err?.code !== 10062) console.error('[Error update shop]:', err?.message || err);
+                });
+            }
+
+            if (interaction.customId === 'btn_minar') {
+                client.sesionesMinas = client.sesionesMinas || {};
+                const sesion = client.sesionesMinas[userId];
+                if (!sesion || sesion.clicks >= 75) {
+                    return await responderSeguro(interaction, { content: "❌ Sesión de minería finalizada.", flags: EPHEMERAL_FLAG });
+                }
+
+                sesion.clicks++;
+
+                const minerales = [
+                    { nombre: "Antimateria", recompensa: 10000, prob: 0.0000007 },
+                    { nombre: "Diamante", recompensa: 1000, prob: 0.25 },
+                    { nombre: "Oro", recompensa: 500, prob: 0.75 },
+                    { nombre: "Plata", recompensa: 250, prob: 1 },
+                    { nombre: "Bronce", recompensa: 100, prob: 2 },
+                    { nombre: "Amatista", recompensa: 50, prob: 3 },
+                    { nombre: "Esmeralda", recompensa: 30, prob: 4.4 },
+                    { nombre: "Rubí", recompensa: 25, prob: 5 },
+                    { nombre: "Cobre", recompensa: 10, prob: 10 },
+                    { nombre: "Carbón", recompensa: 2, prob: 20 }
+                ];
+
+                let minEncontrado = null;
+                const rand = Math.random() * 100;
+                let acumulado = 0;
+
+                for (const m of minerales) {
+                    acumulado += m.prob;
+                    if (rand <= acumulado) {
+                        if (!sesion.ultimosMinerales.includes(m.nombre)) {
+                            minEncontrado = m;
+                            break;
+                        }
                     }
                 }
-            }
 
-            let mensajeResultado = `⛏️ ¡Golpe #${sesion.clicks}/75!`;
-            if (minEncontrado) {
-                sesion.ultimosMinerales.push(minEncontrado.nombre);
-                if (sesion.ultimosMinerales.length > 7) sesion.ultimosMinerales.shift();
-                balances[userId] = (balances[userId] || 0) + minEncontrado.recompensa;
-                mensajeResultado += ` Encontraste **${minEncontrado.nombre}** (+${minEncontrado.recompensa} 🫧).`;
-            } else {
-                mensajeResultado += ` No minaste nada en este golpe...`;
-            }
+                let mensajeResultado = `⛏️ ¡Golpe #${sesion.clicks}/75!`;
+                if (minEncontrado) {
+                    sesion.ultimosMinerales.push(minEncontrado.nombre);
+                    if (sesion.ultimosMinerales.length > 7) sesion.ultimosMinerales.shift();
+                    balances[userId] = (balances[userId] || 0) + minEncontrado.recompensa;
+                    mensajeResultado += ` Encontraste **${minEncontrado.nombre}** (+${minEncontrado.recompensa} 🫧).`;
+                } else {
+                    mensajeResultado += ` No minaste nada en este golpe...`;
+                }
 
-            if (sesion.clicks >= 75) {
-                const rowFin = new ActionRowBuilder().addComponents(
-                    new ButtonBuilder().setCustomId('btn_minar').setLabel('⛏️ ¡Minería Terminada!').setStyle(ButtonStyle.Secondary).setDisabled(true)
+                if (sesion.clicks >= 75) {
+                    const rowFin = new ActionRowBuilder().addComponents(
+                        new ButtonBuilder().setCustomId('btn_minar').setLabel('⛏️ ¡Minería Terminada!').setStyle(ButtonStyle.Secondary).setDisabled(true)
+                    );
+                    return await interaction.update({ content: `${mensajeResultado}\n🏁 **¡Has completado los 75 clicks de minería!**`, components: [rowFin] }).catch((err) => {
+                        if (err?.code !== 10062) console.error('[Error update minas fin]:', err?.message || err);
+                    });
+                }
+
+                const row = new ActionRowBuilder().addComponents(
+                    new ButtonBuilder().setCustomId('btn_minar').setLabel(`⛏️ Minar (${sesion.clicks}/75 clicks)`).setStyle(ButtonStyle.Primary)
                 );
-                return await interaction.update({ content: `${mensajeResultado}\n🏁 **¡Has completado los 75 clicks de minería!**`, components: [rowFin] });
+
+                return await interaction.update({ content: mensajeResultado, components: [row] }).catch((err) => {
+                    if (err?.code !== 10062) console.error('[Error update minas]:', err?.message || err);
+                });
             }
-
-            const row = new ActionRowBuilder().addComponents(
-                new ButtonBuilder().setCustomId('btn_minar').setLabel(`⛏️ Minar (${sesion.clicks}/75 clicks)`).setStyle(ButtonStyle.Primary)
-            );
-
-            return await interaction.update({ content: mensajeResultado, components: [row] });
         }
-    }
 
-    if (interaction.isModalSubmit() && interaction.customId === 'modal_catch') {
-        const respuesta = interaction.fields.getTextInputValue('input_nombre');
-        if (!personajeActual) return await interaction.reply({ content: "¡Alguien más lo atrapó antes!", ephemeral: true });
+        if (interaction.isModalSubmit() && interaction.customId === 'modal_catch') {
+            const respuesta = interaction.fields.getTextInputValue('input_nombre');
+            if (!personajeActual) return await responderSeguro(interaction, { content: "¡Alguien más lo atrapó antes!", flags: EPHEMERAL_FLAG });
 
-        const nombreValido = respuesta.toLowerCase() === personajeActual.nombre.toLowerCase() || (personajeActual.nombre === "Hammer" && respuesta.toLowerCase() === "martillo");
-        if (nombreValido) {
-            if (!inventarios[userId]) inventarios[userId] = [];
-            inventarios[userId].push(personajeActual);
-            const atrapado = personajeActual;
-            personajeActual = null;
+            const nombreValido = respuesta.toLowerCase() === personajeActual.nombre.toLowerCase() || (personajeActual.nombre === "Hammer" && respuesta.toLowerCase() === "martillo");
+            if (nombreValido) {
+                if (!inventarios[userId]) inventarios[userId] = [];
+                inventarios[userId].push(personajeActual);
+                const atrapado = personajeActual;
+                personajeActual = null;
 
-            const simbolo = obtenerAdjuntoSimbolo(atrapado.nombre);
-            const embedCaptura = new EmbedBuilder()
-                .setTitle(`¡Swimmer atrapado: ${atrapado.nombre}!`)
-                .setDescription(`${interaction.user} ha atrapado a **${atrapado.nombre}** (${atrapado.raridad}).`)
-                .setColor('#00ff88');
+                const simbolo = obtenerAdjuntoSimbolo(atrapado.nombre);
+                const embedCaptura = new EmbedBuilder()
+                    .setTitle(`¡Swimmer atrapado: ${atrapado.nombre}!`)
+                    .setDescription(`${interaction.user} ha atrapado a **${atrapado.nombre}** (${atrapado.raridad}).`)
+                    .setColor('#00ff88');
 
-            const files = [];
-            if (simbolo) {
-                embedCaptura.setThumbnail(simbolo.url);
-                files.push(simbolo.attachment);
+                const files = [];
+                if (simbolo) {
+                    embedCaptura.setThumbnail(simbolo.url);
+                    files.push(simbolo.attachment);
+                }
+
+                await responderSeguro(interaction, { embeds: [embedCaptura], files });
+            } else {
+                await responderSeguro(interaction, { content: "¡Nombre incorrecto!", flags: EPHEMERAL_FLAG });
             }
-
-            await interaction.reply({ embeds: [embedCaptura], files });
-        } else {
-            await interaction.reply({ content: "¡Nombre incorrecto!", ephemeral: true });
         }
+    } catch (err) {
+        if (err?.code !== 10062) {
+            console.error("Error ejecutando interacción:", err);
+        }
+        await responderSeguro(interaction, { content: "❌ Ocurrió un error al procesar esta interacción.", flags: EPHEMERAL_FLAG });
     }
 });
 
