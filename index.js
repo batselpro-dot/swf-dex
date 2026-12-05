@@ -11,8 +11,11 @@ const {
     REST,
     Routes,
     SlashCommandBuilder,
-    PermissionFlagsBits
+    PermissionFlagsBits,
+    AttachmentBuilder
 } = require('discord.js');
+const fs = require('node:fs');
+const path = require('node:path');
 const http = require('http');
 
 const client = new Client({
@@ -22,6 +25,56 @@ const client = new Client({
         GatewayIntentBits.MessageContent
     ]
 });
+
+const SYMBOLS_DIR = path.join(__dirname, 'Assets', 'Symbols');
+
+const SWIMMER_SYMBOL_FILES = {
+    ataques_simples: 'AtaquesSimples.png',
+    botella_de_agua: 'BotellaDeAgua.png',
+    burbuja: 'Burbuja.png',
+    chispas: 'Chispas.png',
+    corredor: 'Corredor.png',
+    defensa: 'Defensa.png',
+    elastico: 'Elastico.png',
+    gigante: 'Gigante.png',
+    hammer: 'Hammer.png',
+    luna: 'Luna.png',
+    ofensa: 'Ofensa.png',
+    plataforma: 'Plataforma.png',
+    saltador: 'Saltador.png',
+    toque_de_midas: 'ToqueDeMidas.png',
+    trampa_de_marea: 'TrampaDeMarea.png',
+    trampolin: 'Trampolin.png',
+    tsunami: 'Tsunami.png'
+};
+
+function normalizarClaveSwimmer(nombre = '') {
+    return String(nombre)
+        .normalize('NFD')
+        .replace(/[\u0300-\u036f]/g, '')
+        .toLowerCase()
+        .trim()
+        .replace(/[^a-z0-9]+/g, '_')
+        .replace(/^_|_$/g, '');
+}
+
+function obtenerAdjuntoSimbolo(nombreSwimmer) {
+    const clave = normalizarClaveSwimmer(nombreSwimmer);
+    const archivo = SWIMMER_SYMBOL_FILES[clave];
+    if (!archivo) return null;
+
+    const rutaCompleta = path.join(SYMBOLS_DIR, archivo);
+    if (!fs.existsSync(rutaCompleta)) {
+        console.warn(`[SwF-Dex] No existe el símbolo en disco: ${rutaCompleta}`);
+        return null;
+    }
+
+    return {
+        archivo,
+        url: `attachment://${archivo}`,
+        attachment: new AttachmentBuilder(rutaCompleta, { name: archivo })
+    };
+}
 
 const personajesSWF = [
     { nombre: "Chispas", imagen: "https://cdn.discordapp.com/attachments/1556851534573211740/1561486566562603148/1827_sin_titulo_0000-17-02_20261018160811.png?ex=6ad68730&is=6ad535b0&hm=bd2637c7e616549b3a68791f741dbc63459dc3ed22ac9f7e300b4bb528054d96&", raridad: "Especial", valor: 5000 },
@@ -95,11 +148,20 @@ async function lanzarSwimmerEspecifico(channel, personaje) {
     if (!channel) return;
     personajeActual = personaje || personajesSWF[Math.floor(Math.random() * personajesSWF.length)];
 
+    const simbolo = obtenerAdjuntoSimbolo(personajeActual.nombre);
+    const files = [];
+
     const embedSpawn = new EmbedBuilder()
         .setTitle("¡Un nuevo Swimmer ha aparecido!")
         .setDescription("¡Presiona el botón de abajo para intentarlo atrapar!")
-        .setImage(personajeActual.imagen)
         .setColor("#0099ff");
+
+    if (simbolo) {
+        embedSpawn.setImage(simbolo.url);
+        files.push(simbolo.attachment);
+    } else if (personajeActual.imagen) {
+        embedSpawn.setImage(personajeActual.imagen);
+    }
 
     const botonCatch = new ButtonBuilder()
         .setCustomId('btn_catch')
@@ -107,7 +169,7 @@ async function lanzarSwimmerEspecifico(channel, personaje) {
         .setStyle(ButtonStyle.Primary);
 
     const fila = new ActionRowBuilder().addComponents(botonCatch);
-    await channel.send({ embeds: [embedSpawn], components: [fila] });
+    await channel.send({ embeds: [embedSpawn], components: [fila], files });
 }
 
 function iniciarLoopTiempo(guildId) {
@@ -221,7 +283,7 @@ const commands = [
         )
 ].map(command => command.toJSON());
 
-client.on('ready', async () => {
+client.on('clientReady', async () => {
     console.log(`¡Bot iniciado como ${client.user.tag}!`);
     const rest = new REST({ version: '10' }).setToken(process.env.DISCORD_TOKEN);
     try {
@@ -309,7 +371,7 @@ client.on('interactionCreate', async (interaction) => {
                 balances[userId] = (balances[userId] || 0) + recompensa;
                 cooldowns.diario[userId] = ahora;
 
-                                return await interaction.reply(`🎉 ¡Has reclamado tu recompensa diaria y recibido **${recompensa}** 🫧!`);
+                return await interaction.reply(`🎉 ¡Has reclamado tu recompensa diaria y recibido **${recompensa}** 🫧!`);
             }
 
             if (interaction.commandName === 'dex') {
@@ -644,7 +706,20 @@ client.on('interactionCreate', async (interaction) => {
             inventarios[userId].push(personajeActual);
             const atrapado = personajeActual;
             personajeActual = null;
-            await interaction.reply(`¡Felicidades ${interaction.user}! Has atrapado a **${atrapado.nombre}** (${atrapado.raridad}).`);
+
+            const simbolo = obtenerAdjuntoSimbolo(atrapado.nombre);
+            const embedCaptura = new EmbedBuilder()
+                .setTitle(`¡Swimmer atrapado: ${atrapado.nombre}!`)
+                .setDescription(`${interaction.user} ha atrapado a **${atrapado.nombre}** (${atrapado.raridad}).`)
+                .setColor('#00ff88');
+
+            const files = [];
+            if (simbolo) {
+                embedCaptura.setThumbnail(simbolo.url);
+                files.push(simbolo.attachment);
+            }
+
+            await interaction.reply({ embeds: [embedCaptura], files });
         } else {
             await interaction.reply({ content: "¡Nombre incorrecto!", ephemeral: true });
         }
