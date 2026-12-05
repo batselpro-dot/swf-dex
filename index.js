@@ -12,7 +12,8 @@ const {
     Routes,
     SlashCommandBuilder,
     PermissionFlagsBits,
-    AttachmentBuilder
+    AttachmentBuilder,
+    ChannelType
 } = require('discord.js');
 const fs = require('node:fs');
 const path = require('node:path');
@@ -273,13 +274,23 @@ const commands = [
                 .setDescription('Configura zonas/canales')
                 .addSubcommand(sub =>
                     sub.setName('approved')
-                        .setDescription('Canales permitidos (separados por coma)')
-                        .addStringOption(opt => opt.setName('channel').setDescription('Canales').setRequired(true))
+                        .setDescription('Selecciona un canal permitido')
+                        .addChannelOption(opt =>
+                            opt.setName('channel')
+                                .setDescription('Elige un canal de la lista')
+                                .addChannelTypes(ChannelType.GuildText, ChannelType.GuildAnnouncement)
+                                .setRequired(true)
+                        )
                 )
                 .addSubcommand(sub =>
                     sub.setName('denied')
-                        .setDescription('Canales denegados (separados por coma)')
-                        .addStringOption(opt => opt.setName('channel').setDescription('Canales').setRequired(true))
+                        .setDescription('Selecciona un canal denegado')
+                        .addChannelOption(opt =>
+                            opt.setName('channel')
+                                .setDescription('Elige un canal de la lista')
+                                .addChannelTypes(ChannelType.GuildText, ChannelType.GuildAnnouncement)
+                                .setRequired(true)
+                        )
                 )
         )
 ].map(command => command.toJSON());
@@ -582,17 +593,25 @@ client.on('interactionCreate', async (interaction) => {
                 }
 
                 if (subcommandGroup === 'zone') {
-                    const rawChannels = interaction.options.getString('channel');
-                    const idsExtraidas = rawChannels.match(/<#(\d+)>/g)?.map(id => id.replace(/[<#>]/g, '')) || [];
+                    const selectedChannel = interaction.options.getChannel('channel');
+                    if (!selectedChannel) {
+                        return await interaction.editReply({ content: "❌ Debes seleccionar un canal válido." });
+                    }
 
                     if (subcommand === 'approved') {
-                        config.canalesPermitidos = idsExtraidas;
-                        return await interaction.editReply({ content: `✅ Canales autorizados guardados (${idsExtraidas.length} detectados).` });
+                        config.canalesBloqueados = config.canalesBloqueados.filter(id => id !== selectedChannel.id);
+                        if (!config.canalesPermitidos.includes(selectedChannel.id)) {
+                            config.canalesPermitidos.push(selectedChannel.id);
+                        }
+                        return await interaction.editReply({ content: `✅ Canal ${selectedChannel} agregado a los canales autorizados.` });
                     }
 
                     if (subcommand === 'denied') {
-                        config.canalesBloqueados = idsExtraidas;
-                        return await interaction.editReply({ content: `✅ Canales denegados guardados (${idsExtraidas.length} detectados).` });
+                        config.canalesPermitidos = config.canalesPermitidos.filter(id => id !== selectedChannel.id);
+                        if (!config.canalesBloqueados.includes(selectedChannel.id)) {
+                            config.canalesBloqueados.push(selectedChannel.id);
+                        }
+                        return await interaction.editReply({ content: `✅ Canal ${selectedChannel} agregado a los canales denegados.` });
                     }
                 }
             }
