@@ -5,6 +5,8 @@ const {
     ActionRowBuilder,
     ButtonBuilder,
     ButtonStyle,
+    StringSelectMenuBuilder,
+    ChannelSelectMenuBuilder,
     ModalBuilder,
     TextInputBuilder,
     TextInputStyle,
@@ -30,7 +32,6 @@ const client = new Client({
     ]
 });
 
-// Evita que un error de red o de interacción mate el proceso completo
 client.on('error', (err) => {
     console.error('[Client Error]:', err?.message || err);
 });
@@ -66,6 +67,118 @@ const SWIMMER_SYMBOL_FILES = {
     tsunami: 'Tsunami.png'
 };
 
+const TRADUCCIONES_SWIMMERS = {
+    chispas: {
+        es: 'Chispas',
+        en: 'Sparks',
+        pt: 'Faíscas',
+        pl: 'Iskry'
+    },
+    saltador: {
+        es: 'Saltador',
+        en: 'Jumper',
+        pt: 'Saltador',
+        pl: 'Skoczek'
+    },
+    corredor: {
+        es: 'Corredor',
+        en: 'Runner',
+        pt: 'Corredor',
+        pl: 'Biegacz'
+    },
+    luna: {
+        es: 'Luna',
+        en: 'Moon',
+        pt: 'Lua',
+        pl: 'Księżyc'
+    },
+    plataforma: {
+        es: 'Plataforma',
+        en: 'Platform',
+        pt: 'Plataforma',
+        pl: 'Platforma'
+    },
+    burbuja: {
+        es: 'Burbuja',
+        en: 'Bubble',
+        pt: 'Bolha',
+        pl: 'Bańka'
+    },
+    trampolin: {
+        es: 'Trampolín',
+        en: 'Trampoline',
+        pt: 'Trampolim',
+        pl: 'Trampolina'
+    },
+    trampa_de_marea: {
+        es: 'Trampa de marea',
+        en: 'Tide Trap',
+        pt: 'Armadilha de maré',
+        pl: 'Pułapka pływowa'
+    },
+    ataques_simples: {
+        es: 'Ataques Simples',
+        en: 'Simple Attacks',
+        pt: 'Ataques simples',
+        pl: 'Proste ataki'
+    },
+    elastico: {
+        es: 'Elástico',
+        en: 'Elastic',
+        pt: 'Elástico',
+        pl: 'Elastyczny'
+    },
+    toque_de_midas: {
+        es: 'Toque de Midas',
+        en: "Midas Touch",
+        pt: 'Toque de Midas',
+        pl: 'Dotyk Midasa'
+    },
+    gigante: {
+        es: 'Gigante',
+        en: 'Giant',
+        pt: 'Gigante',
+        pl: 'Olbrzym'
+    },
+    botella_de_agua: {
+        es: 'Botella de agua',
+        en: 'Water Bottle',
+        pt: 'Garrafa de água',
+        pl: 'Butelka wody'
+    },
+    defensa: {
+        es: 'Defensa',
+        en: 'Defense',
+        pt: 'Defesa',
+        pl: 'Obrona'
+    },
+    ofensa: {
+        es: 'Ofensa',
+        en: 'Offense',
+        pt: 'Ataque',
+        pl: 'Atak'
+    },
+    hammer: {
+        es: 'Hammer',
+        en: 'Hammer',
+        pt: 'Martelo',
+        pl: 'Młot'
+    },
+    tsunami: {
+        es: 'Tsunami',
+        en: 'Tsunami',
+        pt: 'Tsunami',
+        pl: 'Tsunami'
+    }
+};
+
+const IDIOMAS_INFO = {
+    es: { etiqueta: 'Español 🇪🇸', nombre: 'Español' },
+    en: { etiqueta: 'Inglés 🏴󠁧󠁢󠁥󠁮󠁧󠁿', nombre: 'English' },
+    pt: { etiqueta: 'Portugués 🇵🇹', nombre: 'Português' },
+    pl: { etiqueta: 'Polaco 🇵🇱', nombre: 'Polski' }
+};
+
 function normalizarClaveSwimmer(nombre = '') {
     return String(nombre)
         .normalize('NFD')
@@ -74,6 +187,13 @@ function normalizarClaveSwimmer(nombre = '') {
         .trim()
         .replace(/[^a-z0-9]+/g, '_')
         .replace(/^_|_$/g, '');
+}
+
+function obtenerNombreTraducido(nombreSwimmer, idioma = 'es') {
+    const clave = normalizarClaveSwimmer(nombreSwimmer);
+    const mapa = TRADUCCIONES_SWIMMERS[clave];
+    if (!mapa) return nombreSwimmer;
+    return mapa[idioma] || mapa.es || nombreSwimmer;
 }
 
 function obtenerAdjuntoSimbolo(nombreSwimmer) {
@@ -148,7 +268,8 @@ const inventarios = {};
 const cooldowns = { diario: {}, minas: {}, ruleta: {} };
 const buffsSuerte = {};
 let personajeActual = null;
-const timersTiempo = {};
+const timersSpawnTiempo = {};
+const timersInactividadCanal = {};
 
 let tiendaActual = { items: [], proximoRestock: [], timestampProximo: Date.now() + 6 * 3600 * 1000 };
 
@@ -178,16 +299,170 @@ setInterval(() => {
 function getConfig(guildId) {
     if (!configsPorServidor[guildId]) {
         configsPorServidor[guildId] = {
-            modo: 'probabilidad',
-            probabilidadSpawn: 5,
-            tiempoMin: 30,
-            tiempoMax: 3600,
-            canalesPermitidos: [],
-            canalesBloqueados: [],
-            ultimoCanalActivo: null
+            idioma: 'es',
+            canalAprobado: null,
+            submodoAleatorio: 'mensajes', // 'tiempo' (5-75 min) | 'mensajes' (3-100 msgs)
+            minutosObjetivo: generarMinutosAleatorios(),
+            mensajesObjetivo: generarMensajesAleatorios(),
+            contadorMensajes: 0,
+            fallbackTiempoActivo: false
         };
     }
     return configsPorServidor[guildId];
+}
+
+function generarMinutosAleatorios() {
+    return Math.floor(Math.random() * (75 - 5 + 1)) + 5;
+}
+
+function generarMensajesAleatorios() {
+    return Math.floor(Math.random() * (100 - 3 + 1)) + 3;
+}
+
+function esCanalValido(config, channelId) {
+    return Boolean(config.canalAprobado && channelId === config.canalAprobado);
+}
+
+function limpiarTimersServidor(guildId) {
+    if (timersSpawnTiempo[guildId]) {
+        clearTimeout(timersSpawnTiempo[guildId]);
+        timersSpawnTiempo[guildId] = null;
+    }
+    if (timersInactividadCanal[guildId]) {
+        clearTimeout(timersInactividadCanal[guildId]);
+        timersInactividadCanal[guildId] = null;
+    }
+}
+
+function programarSpawnPorTiempo(guildId) {
+    if (timersSpawnTiempo[guildId]) {
+        clearTimeout(timersSpawnTiempo[guildId]);
+        timersSpawnTiempo[guildId] = null;
+    }
+
+    const config = getConfig(guildId);
+    if (!config.canalAprobado) return;
+
+    const minutos = generarMinutosAleatorios();
+    config.minutosObjetivo = minutos;
+
+    timersSpawnTiempo[guildId] = setTimeout(async () => {
+        const cfg = getConfig(guildId);
+        if (!cfg.canalAprobado) return;
+        const usaTiempo = cfg.submodoAleatorio === 'tiempo' || cfg.fallbackTiempoActivo;
+        if (!usaTiempo) return;
+
+        try {
+            const canal = await client.channels.fetch(cfg.canalAprobado);
+            if (canal) {
+                await lanzarSwimmerEspecifico(canal, null);
+            }
+        } catch (err) {
+            console.error('[Error spawn aleatorio por tiempo]:', err);
+        }
+
+        programarSpawnPorTiempo(guildId);
+    }, minutos * 60 * 1000);
+}
+
+function reiniciarTimerInactividad5Min(guildId) {
+    if (timersInactividadCanal[guildId]) {
+        clearTimeout(timersInactividadCanal[guildId]);
+        timersInactividadCanal[guildId] = null;
+    }
+
+    const config = getConfig(guildId);
+    if (!config.canalAprobado) return;
+
+    // Si pasan 5 minutos sin hablar/comentar en el canal, cambia automáticamente al modo de tiempo
+    timersInactividadCanal[guildId] = setTimeout(() => {
+        const cfg = getConfig(guildId);
+        if (!cfg.canalAprobado) return;
+        if (cfg.submodoAleatorio === 'mensajes' && !cfg.fallbackTiempoActivo) {
+            cfg.fallbackTiempoActivo = true;
+            programarSpawnPorTiempo(guildId);
+        }
+    }, 5 * 60 * 1000);
+}
+
+function aplicarTipoAleatorio(guildId, tipo) {
+    const config = getConfig(guildId);
+    config.submodoAleatorio = tipo;
+    config.fallbackTiempoActivo = false;
+    config.contadorMensajes = 0;
+
+    if (tipo === 'tiempo') {
+        config.minutosObjetivo = generarMinutosAleatorios();
+        programarSpawnPorTiempo(guildId);
+    } else {
+        config.mensajesObjetivo = generarMensajesAleatorios();
+        if (timersSpawnTiempo[guildId]) {
+            clearTimeout(timersSpawnTiempo[guildId]);
+            timersSpawnTiempo[guildId] = null;
+        }
+        if (config.canalAprobado) {
+            reiniciarTimerInactividad5Min(guildId);
+        }
+    }
+}
+
+function construirEmbedConfiguracion(guildId) {
+    const config = getConfig(guildId);
+    const idiomaActual = IDIOMAS_INFO[config.idioma]?.etiqueta || 'Español 🇪🇸';
+    const canalTexto = config.canalAprobado ? `<#${config.canalAprobado}>` : 'No configurado';
+    const modoEfectivo = (config.submodoAleatorio === 'tiempo' || config.fallbackTiempoActivo) ? 'tiempo' : 'mensajes';
+
+    const detalleAleatorio = modoEfectivo === 'tiempo'
+        ? `Cualquier momento (${config.minutosObjetivo} min fijados, rango 5–75 min)${config.fallbackTiempoActivo && config.submodoAleatorio === 'mensajes' ? ' · Activado automáticamente por 5 min sin actividad' : ''}`
+        : `Cualquier mensaje (${config.contadorMensajes}/${config.mensajesObjetivo} msgs fijados, rango 3–100 msgs · Cambio auto a tiempo tras 5 min sin hablar)`;
+
+    return new EmbedBuilder()
+        .setTitle('⚙️ Panel de Configuración — SwF-Dex')
+        .setDescription('Configura el idioma del bot, la única zona aprobada para spawns y el modo aleatorio.')
+        .addFields(
+            { name: '🌐 Idioma del bot', value: idiomaActual, inline: true },
+            { name: '📍 Zona aprobada', value: canalTexto, inline: true },
+            { name: '🎲 Modo aleatorio', value: detalleAleatorio, inline: false }
+        )
+        .setColor('#0099ff');
+}
+
+function construirComponentesConfiguracion(guildId) {
+    const config = getConfig(guildId);
+
+    const selectorCanal = new ActionRowBuilder().addComponents(
+        new ChannelSelectMenuBuilder()
+            .setCustomId('cfg_select_canal')
+            .setPlaceholder('Selecciona el único canal aprobado para spawns')
+            .setChannelTypes(ChannelType.GuildText, ChannelType.GuildAnnouncement)
+            .setMinValues(1)
+            .setMaxValues(1)
+    );
+
+    const selectorIdioma = new ActionRowBuilder().addComponents(
+        new StringSelectMenuBuilder()
+            .setCustomId('cfg_select_idioma')
+            .setPlaceholder('Selecciona el idioma del bot')
+            .addOptions([
+                { label: 'Español', value: 'es', emoji: '🇪🇸', default: config.idioma === 'es' },
+                { label: 'Inglés', value: 'en', emoji: '🏴󠁧󠁢󠁥󠁮󠁧󠁿', default: config.idioma === 'en' },
+                { label: 'Portugués', value: 'pt', emoji: '🇵🇹', default: config.idioma === 'pt' },
+                { label: 'Polaco', value: 'pl', emoji: '🇵🇱', default: config.idioma === 'pl' }
+            ])
+    );
+
+    const botonesAleatorio = new ActionRowBuilder().addComponents(
+        new ButtonBuilder()
+            .setCustomId('cfg_rand_tiempo')
+            .setLabel('Cualquier momento (5–75 min)')
+            .setStyle(config.submodoAleatorio === 'tiempo' ? ButtonStyle.Primary : ButtonStyle.Secondary),
+        new ButtonBuilder()
+            .setCustomId('cfg_rand_mensajes')
+            .setLabel('Cualquier mensaje (3–100 msgs)')
+            .setStyle(config.submodoAleatorio === 'mensajes' ? ButtonStyle.Primary : ButtonStyle.Secondary)
+    );
+
+    return [selectorCanal, selectorIdioma, botonesAleatorio];
 }
 
 async function lanzarSwimmerEspecifico(channel, personaje) {
@@ -218,30 +493,10 @@ async function lanzarSwimmerEspecifico(channel, personaje) {
     await channel.send({ embeds: [embedSpawn], components: [fila], files });
 }
 
-function iniciarLoopTiempo(guildId) {
-    if (timersTiempo[guildId]) clearTimeout(timersTiempo[guildId]);
-    const config = getConfig(guildId);
-    if (config.modo !== 'tiempo') return;
-
-    const tiempoEsperaMs = Math.floor(Math.random() * (config.tiempoMax - config.tiempoMin + 1) + config.tiempoMin) * 1000;
-
-    timersTiempo[guildId] = setTimeout(async () => {
-        if (config.ultimoCanalActivo && config.modo === 'tiempo') {
-            try {
-                const canal = await client.channels.fetch(config.ultimoCanalActivo);
-                if (canal) await lanzarSwimmerEspecifico(canal, null);
-            } catch (e) {
-                console.error("Error al spawnear por tiempo:", e);
-            }
-        }
-        iniciarLoopTiempo(guildId);
-    }, tiempoEsperaMs);
-}
-
 const commands = [
     new SlashCommandBuilder().setName('inventario').setDescription('Muestra tus Swimmers atrapados'),
     new SlashCommandBuilder().setName('dex').setDescription('Muestra la lista de todos los Swimmers disponibles'),
-    new SlashCommandBuilder().setName('progreso').setDescription('Muestra la probabilidad actual de aparición por mensaje'),
+    new SlashCommandBuilder().setName('progreso').setDescription('Muestra el estado actual del modo aleatorio'),
     new SlashCommandBuilder().setName('ayuda').setDescription('Muestra la lista de comandos disponibles del bot'),
 
     new SlashCommandBuilder().setName('saldoburbujas').setDescription('Muestra tu saldo de burbujas disponibles'),
@@ -268,75 +523,9 @@ const commands = [
         ),
 
     new SlashCommandBuilder()
-        .setName('spawnswimmer')
-        .setDescription('Comando de moderación para aparecer Swimmers manualmente')
-        .setDefaultMemberPermissions(PermissionFlagsBits.ManageMessages)
-        .addStringOption(opt =>
-            opt.setName('swimmer')
-                .setDescription('Swimmer a aparecer')
-                .setRequired(true)
-                .addChoices(...personajesSWF.map(p => ({ name: p.nombre, value: p.nombre })))
-        )
-        .addIntegerOption(opt => opt.setName('amount').setDescription('Cantidad de veces').setRequired(false)),
-
-    new SlashCommandBuilder()
-        .setName('config')
-        .setDescription('Configuración del bot para administradores')
-        .setDefaultMemberPermissions(PermissionFlagsBits.Administrator)
-        .addSubcommand(sub =>
-            sub.setName('mode')
-                .setDescription('Cambia el modo de aparición')
-                .addStringOption(opt =>
-                    opt.setName('mode')
-                        .setDescription('Selecciona el modo')
-                        .setRequired(true)
-                        .addChoices(
-                            { name: 'Modo Probabilidad', value: 'probabilidad' },
-                            { name: 'Modo Tiempo', value: 'tiempo' }
-                        )
-                )
-        )
-        .addSubcommand(sub =>
-            sub.setName('probability')
-                .setDescription('Define la probabilidad de aparición por mensaje (1% - 15%)')
-                .addIntegerOption(opt =>
-                    opt.setName('probability')
-                        .setDescription('Porcentaje de probabilidad (1 a 15)')
-                        .setRequired(true)
-                        .setMinValue(1)
-                        .setMaxValue(15)
-                )
-        )
-        .addSubcommand(sub =>
-            sub.setName('randomtime')
-                .setDescription('Define el rango de tiempo aleatorio')
-                .addIntegerOption(opt => opt.setName('minortime').setDescription('Mínimo (s)').setRequired(true).setMinValue(30))
-                .addIntegerOption(opt => opt.setName('mayortime').setDescription('Máximo (s)').setRequired(true).setMaxValue(3600))
-        )
-        .addSubcommandGroup(group =>
-            group.setName('zone')
-                .setDescription('Configura zonas/canales')
-                .addSubcommand(sub =>
-                    sub.setName('approved')
-                        .setDescription('Selecciona un canal permitido')
-                        .addChannelOption(opt =>
-                            opt.setName('channel')
-                                .setDescription('Elige un canal de la lista')
-                                .addChannelTypes(ChannelType.GuildText, ChannelType.GuildAnnouncement)
-                                .setRequired(true)
-                        )
-                )
-                .addSubcommand(sub =>
-                    sub.setName('denied')
-                        .setDescription('Selecciona un canal denegado')
-                        .addChannelOption(opt =>
-                            opt.setName('channel')
-                                .setDescription('Elige un canal de la lista')
-                                .addChannelTypes(ChannelType.GuildText, ChannelType.GuildAnnouncement)
-                                .setRequired(true)
-                        )
-                )
-        )
+        .setName('configurar')
+        .setDescription('Configura zona aprobada, idioma y modo aleatorio (moderadores o superiores)')
+        .setDefaultMemberPermissions(PermissionFlagsBits.ModerateMembers)
 ].map(command => command.toJSON());
 
 client.once('clientReady', async () => {
@@ -354,16 +543,29 @@ client.on('messageCreate', async (message) => {
     if (message.author.bot || !message.guild) return;
 
     const config = getConfig(message.guild.id);
-    config.ultimoCanalActivo = message.channel.id;
+    if (!esCanalValido(config, message.channel.id)) return;
 
-    if (config.canalesBloqueados.includes(message.channel.id)) return;
-    if (config.canalesPermitidos.length > 0 && !config.canalesPermitidos.includes(message.channel.id)) return;
+    // Cada comentario/mensaje en el canal reinicia la cuenta de 5 minutos de inactividad
+    reiniciarTimerInactividad5Min(message.guild.id);
 
-    if (config.modo === 'probabilidad') {
-        const tiro = Math.random() * 100;
-        if (tiro < config.probabilidadSpawn) {
+    // Si estaba en respaldo por tiempo tras 5 min sin hablar y vuelven a comentar, vuelve al modo mensajes
+    if (config.submodoAleatorio === 'mensajes' && config.fallbackTiempoActivo) {
+        config.fallbackTiempoActivo = false;
+        config.contadorMensajes = 0;
+        config.mensajesObjetivo = generarMensajesAleatorios();
+        if (timersSpawnTiempo[message.guild.id]) {
+            clearTimeout(timersSpawnTiempo[message.guild.id]);
+            timersSpawnTiempo[message.guild.id] = null;
+        }
+    }
+
+    if (config.submodoAleatorio === 'mensajes' && !config.fallbackTiempoActivo) {
+        config.contadorMensajes += 1;
+        if (config.contadorMensajes >= config.mensajesObjetivo) {
+            config.contadorMensajes = 0;
+            config.mensajesObjetivo = generarMensajesAleatorios();
             await lanzarSwimmerEspecifico(message.channel, null).catch((err) => {
-                console.error('Error al lanzar swimmer por probabilidad:', err);
+                console.error('Error al lanzar swimmer por mensajes:', err);
             });
         }
     }
@@ -379,12 +581,12 @@ client.on('interactionCreate', async (interaction) => {
             if (interaction.commandName === 'ayuda') {
                 const embedAyuda = new EmbedBuilder()
                     .setTitle('📖 Menú de Ayuda - SwF-Dex')
-                    .setDescription('Lista de comandos disponibles para todos los usuarios y administradores:')
+                    .setDescription('Lista de comandos disponibles para usuarios y moderadores:')
                     .addFields(
                         { name: '🫧 Economía', value: '`/saldoburbujas` - Revisa tus burbujas\n`/regaloburbujas` - Regala burbujas\n`/recompensadiaria` - Recompensa diaria' },
-                        { name: '🛒 Tienda y Colección', value: '`/shop` - Abre la tienda limitada\n`/nextrestock` - Próximo restock\n`/inventario` - Tus personajes\n`/dex` - Lista de Swimmers\n`/progreso` - Probabilidad actual de spawn\n`/venderswimmer` - Vende un Swimmer' },
+                        { name: '🛒 Tienda y Colección', value: '`/shop` - Abre la tienda limitada\n`/nextrestock` - Próximo restock\n`/inventario` - Tus personajes\n`/dex` - Lista de Swimmers\n`/progreso` - Estado del modo aleatorio\n`/venderswimmer` - Vende un Swimmer' },
                         { name: '⛏️ Minijuegos', value: '`/minas` - Minería de minerales\n`/ruleta` - Giro semanal' },
-                        { name: '⚙️ Administración', value: '`/config` - Configura el bot\n`/spawnswimmer` - Spawn manual' }
+                        { name: '⚙️ Moderación', value: '`/configurar` - Configura zona, idioma y modo aleatorio' }
                     )
                     .setColor('#0099ff');
                 return await responderSeguro(interaction, { embeds: [embedAyuda] });
@@ -433,7 +635,7 @@ client.on('interactionCreate', async (interaction) => {
             }
 
             if (interaction.commandName === 'dex') {
-                const listaDex = personajesSWF.map(p => `• **${p.nombre}** (${p.raridad})`).join('\n');
+                const listaDex = personajesSWF.map(p => `• **${obtenerNombreTraducido(p.nombre, config.idioma)}** (${p.raridad})`).join('\n');
                 const embed = new EmbedBuilder().setTitle('SwF-Dex - Coleccionables').setDescription(listaDex).setColor('#0099ff');
                 return await responderSeguro(interaction, { embeds: [embed] });
             }
@@ -444,7 +646,10 @@ client.on('interactionCreate', async (interaction) => {
                     return await responderSeguro(interaction, { content: "Todavía no has atrapado ningún Swimmer.", flags: EPHEMERAL_FLAG });
                 }
                 const conteo = {};
-                lista.forEach(p => { conteo[p.nombre] = (conteo[p.nombre] || 0) + 1; });
+                lista.forEach(p => {
+                    const nombreLocal = obtenerNombreTraducido(p.nombre, config.idioma);
+                    conteo[nombreLocal] = (conteo[nombreLocal] || 0) + 1;
+                });
                 const texto = Object.entries(conteo).map(([nombre, cant]) => `• **${nombre}** x${cant}`).join('\n');
 
                 const embed = new EmbedBuilder().setTitle(`Inventario de ${interaction.user.username}`).setDescription(texto).setColor('#00ff88');
@@ -452,10 +657,20 @@ client.on('interactionCreate', async (interaction) => {
             }
 
             if (interaction.commandName === 'progreso') {
-                if (config.modo === 'tiempo') {
-                    return await responderSeguro(interaction, { content: "El servidor está configurado en **Modo Tiempo** aleatorio.", flags: EPHEMERAL_FLAG });
+                if (!config.canalAprobado) {
+                    return await responderSeguro(interaction, { content: "⚠️ Aún no hay una zona aprobada configurada en `/configurar`.", flags: EPHEMERAL_FLAG });
                 }
-                return await responderSeguro(interaction, { content: `Modo **Probabilidad**: **${config.probabilidadSpawn}%** de aparición por mensaje.`, flags: EPHEMERAL_FLAG });
+                const usaTiempo = config.submodoAleatorio === 'tiempo' || config.fallbackTiempoActivo;
+                if (usaTiempo) {
+                    return await responderSeguro(interaction, {
+                        content: `🎲 Modo aleatorio por **tiempo** (${config.minutosObjetivo} min, rango fijo 5–75 min) en <#${config.canalAprobado}>.`,
+                        flags: EPHEMERAL_FLAG
+                    });
+                }
+                return await responderSeguro(interaction, {
+                    content: `🎲 Modo aleatorio por **mensajes** (**${config.contadorMensajes}/${config.mensajesObjetivo}**, rango fijo 3–100 msgs) en <#${config.canalAprobado}>.`,
+                    flags: EPHEMERAL_FLAG
+                });
             }
 
             if (interaction.commandName === 'shop') {
@@ -469,11 +684,12 @@ client.on('interactionCreate', async (interaction) => {
 
                 const row = new ActionRowBuilder();
                 tiendaActual.items.forEach((item, index) => {
-                    embed.addFields({ name: `${item.nombre} (${item.raridad})`, value: `Precio: **${item.valor}** 🫧\nStock: **${item.stock}**`, inline: true });
+                    const nombreLocal = obtenerNombreTraducido(item.nombre, config.idioma);
+                    embed.addFields({ name: `${nombreLocal} (${item.raridad})`, value: `Precio: **${item.valor}** 🫧\nStock: **${item.stock}**`, inline: true });
                     row.addComponents(
                         new ButtonBuilder()
                             .setCustomId(`comprar_item_${index}`)
-                            .setLabel(`Comprar ${item.nombre}`)
+                            .setLabel(`Comprar ${nombreLocal}`)
                             .setStyle(ButtonStyle.Success)
                             .setDisabled(item.stock <= 0)
                     );
@@ -495,7 +711,8 @@ client.on('interactionCreate', async (interaction) => {
                     .setColor('#ffaa00');
 
                 tiendaActual.proximoRestock.forEach(item => {
-                    embed.addFields({ name: `${item.nombre} (${item.raridad})`, value: `Valor: **${item.valor}** 🫧 | Stock: **${item.stock}**`, inline: true });
+                    const nombreLocal = obtenerNombreTraducido(item.nombre, config.idioma);
+                    embed.addFields({ name: `${nombreLocal} (${item.raridad})`, value: `Valor: **${item.valor}** 🫧 | Stock: **${item.stock}**`, inline: true });
                 });
 
                 return await responderSeguro(interaction, { embeds: [embed], flags: EPHEMERAL_FLAG });
@@ -553,7 +770,7 @@ client.on('interactionCreate', async (interaction) => {
                     const ganado = filtrados[Math.floor(Math.random() * filtrados.length)];
                     if (!inventarios[userId]) inventarios[userId] = [];
                     inventarios[userId].push(ganado);
-                    textoPremio += ` (**${ganado.nombre}**)`;
+                    textoPremio += ` (**${obtenerNombreTraducido(ganado.nombre, config.idioma)}**)`;
                 } else if (premioGana.tipo === 'suerte') {
                     buffsSuerte[userId] = ahora + 24 * 3600 * 1000;
                 }
@@ -573,99 +790,93 @@ client.on('interactionCreate', async (interaction) => {
                 const swimmerVendido = lista.splice(index, 1)[0];
                 const valorVenta = Math.floor(swimmerVendido.valor * 0.75);
                 balances[userId] = (balances[userId] || 0) + valorVenta;
+                const nombreLocal = obtenerNombreTraducido(swimmerVendido.nombre, config.idioma);
 
-                return await responderSeguro(interaction, `💰 Has vendido a **${swimmerVendido.nombre}** por **${valorVenta}** 🫧 (75% de su valor).`);
+                return await responderSeguro(interaction, `💰 Has vendido a **${nombreLocal}** por **${valorVenta}** 🫧 (75% de su valor).`);
             }
 
-            if (interaction.commandName === 'spawnswimmer') {
+            if (interaction.commandName === 'configurar') {
+                const esModeradorOSuperior = interaction.memberPermissions?.has(PermissionFlagsBits.ModerateMembers);
+                if (!esModeradorOSuperior) {
+                    return await responderSeguro(interaction, {
+                        content: "❌ Este comando está reservado para moderadores o superiores.",
+                        flags: EPHEMERAL_FLAG
+                    });
+                }
+
                 const deferido = await deferirSeguro(interaction, true);
                 if (!deferido) return;
 
-                const nombreTarget = interaction.options.getString('swimmer');
-                const cantidad = Math.min(Math.max(interaction.options.getInteger('amount') || 1, 1), 10);
-
-                const personajeSeleccionado = personajesSWF.find(p => p.nombre.toLowerCase() === nombreTarget.toLowerCase());
-                if (!personajeSeleccionado) {
-                    return await responderSeguro(interaction, { content: "❌ Swimmer no encontrado." });
-                }
-
-                await responderSeguro(interaction, { content: `✅ Generando **${cantidad}** aparición(es) de **${personajeSeleccionado.nombre}**...` });
-
-                for (let i = 0; i < cantidad; i++) {
-                    await lanzarSwimmerEspecifico(interaction.channel, personajeSeleccionado);
-                    if (i < cantidad - 1) {
-                        await new Promise(resolve => setTimeout(resolve, 1500));
-                    }
-                }
-                return await responderSeguro(interaction, { content: `✅ Listo: se generaron **${cantidad}** aparición(es) de **${personajeSeleccionado.nombre}**.` });
-            }
-
-            if (interaction.commandName === 'config') {
-                const deferido = await deferirSeguro(interaction, true);
-                if (!deferido) return;
-
-                const subcommandGroup = interaction.options.getSubcommandGroup(false);
-                const subcommand = interaction.options.getSubcommand();
-
-                if (subcommand === 'mode') {
-                    const nuevoModo = interaction.options.getString('mode');
-                    config.modo = nuevoModo;
-                    if (nuevoModo === 'tiempo') {
-                        iniciarLoopTiempo(interaction.guild.id);
-                    } else if (timersTiempo[interaction.guild.id]) {
-                        clearTimeout(timersTiempo[interaction.guild.id]);
-                    }
-                    return await responderSeguro(interaction, { content: `✅ Modo actualizado a: **${nuevoModo === 'probabilidad' ? 'Modo Probabilidad' : 'Modo Tiempo'}**` });
-                }
-
-                if (subcommand === 'probability') {
-                    const prob = interaction.options.getInteger('probability');
-                    config.probabilidadSpawn = prob;
-                    return await responderSeguro(interaction, { content: `✅ Probabilidad de aparición por mensaje actualizada a: **${prob}%**` });
-                }
-
-                if (subcommand === 'randomtime') {
-                    const min = interaction.options.getInteger('minortime');
-                    const max = interaction.options.getInteger('mayortime');
-
-                    if (min >= max) {
-                        return await responderSeguro(interaction, { content: "❌ El tiempo mínimo debe ser menor al tiempo máximo." });
-                    }
-
-                    config.tiempoMin = min;
-                    config.tiempoMax = max;
-                    if (config.modo === 'tiempo') {
-                        iniciarLoopTiempo(interaction.guild.id);
-                    }
-                    return await responderSeguro(interaction, { content: `✅ Rango de tiempo configurado: **${min}s** a **${max}s**.` });
-                }
-
-                if (subcommandGroup === 'zone') {
-                    const selectedChannel = interaction.options.getChannel('channel');
-                    if (!selectedChannel) {
-                        return await responderSeguro(interaction, { content: "❌ Debes seleccionar un canal válido." });
-                    }
-
-                    if (subcommand === 'approved') {
-                        config.canalesBloqueados = config.canalesBloqueados.filter(id => id !== selectedChannel.id);
-                        if (!config.canalesPermitidos.includes(selectedChannel.id)) {
-                            config.canalesPermitidos.push(selectedChannel.id);
-                        }
-                        return await responderSeguro(interaction, { content: `✅ Canal ${selectedChannel} agregado a los canales autorizados.` });
-                    }
-
-                    if (subcommand === 'denied') {
-                        config.canalesPermitidos = config.canalesPermitidos.filter(id => id !== selectedChannel.id);
-                        if (!config.canalesBloqueados.includes(selectedChannel.id)) {
-                            config.canalesBloqueados.push(selectedChannel.id);
-                        }
-                        return await responderSeguro(interaction, { content: `✅ Canal ${selectedChannel} agregado a los canales denegados.` });
-                    }
-                }
+                return await responderSeguro(interaction, {
+                    embeds: [construirEmbedConfiguracion(interaction.guild.id)],
+                    components: construirComponentesConfiguracion(interaction.guild.id),
+                    flags: EPHEMERAL_FLAG
+                });
             }
         }
 
+        if (interaction.isChannelSelectMenu() && interaction.customId === 'cfg_select_canal') {
+            if (!interaction.memberPermissions?.has(PermissionFlagsBits.ModerateMembers)) {
+                return await responderSeguro(interaction, { content: "❌ Solo moderadores o superiores pueden cambiar esto.", flags: EPHEMERAL_FLAG });
+            }
+
+            const canalElegido = interaction.channels.first();
+            config.canalAprobado = canalElegido ? canalElegido.id : null;
+            config.contadorMensajes = 0;
+            config.fallbackTiempoActivo = false;
+
+            if (config.canalAprobado) {
+                reiniciarTimerInactividad5Min(interaction.guild.id);
+                if (config.submodoAleatorio === 'tiempo') {
+                    programarSpawnPorTiempo(interaction.guild.id);
+                }
+            } else {
+                limpiarTimersServidor(interaction.guild.id);
+            }
+
+            return await interaction.update({
+                embeds: [construirEmbedConfiguracion(interaction.guild.id)],
+                components: construirComponentesConfiguracion(interaction.guild.id)
+            }).catch((err) => {
+                if (err?.code !== 10062) console.error('[Error update cfg canal]:', err?.message || err);
+            });
+        }
+
+        if (interaction.isStringSelectMenu() && interaction.customId === 'cfg_select_idioma') {
+            if (!interaction.memberPermissions?.has(PermissionFlagsBits.ModerateMembers)) {
+                return await responderSeguro(interaction, { content: "❌ Solo moderadores o superiores pueden cambiar esto.", flags: EPHEMERAL_FLAG });
+            }
+
+            const idiomaElegido = interaction.values?.[0];
+            if (IDIOMAS_INFO[idiomaElegido]) {
+                config.idioma = idiomaElegido;
+            }
+
+            return await interaction.update({
+                embeds: [construirEmbedConfiguracion(interaction.guild.id)],
+                components: construirComponentesConfiguracion(interaction.guild.id)
+            }).catch((err) => {
+                if (err?.code !== 10062) console.error('[Error update cfg idioma]:', err?.message || err);
+            });
+        }
+
         if (interaction.isButton()) {
+            if (interaction.customId === 'cfg_rand_tiempo' || interaction.customId === 'cfg_rand_mensajes') {
+                if (!interaction.memberPermissions?.has(PermissionFlagsBits.ModerateMembers)) {
+                    return await responderSeguro(interaction, { content: "❌ Solo moderadores o superiores pueden cambiar esto.", flags: EPHEMERAL_FLAG });
+                }
+
+                const nuevoTipo = interaction.customId === 'cfg_rand_tiempo' ? 'tiempo' : 'mensajes';
+                aplicarTipoAleatorio(interaction.guild.id, nuevoTipo);
+
+                return await interaction.update({
+                    embeds: [construirEmbedConfiguracion(interaction.guild.id)],
+                    components: construirComponentesConfiguracion(interaction.guild.id)
+                }).catch((err) => {
+                    if (err?.code !== 10062) console.error('[Error update cfg aleatorio]:', err?.message || err);
+                });
+            }
+
             if (interaction.customId === 'btn_catch') {
                 if (!personajeActual) {
                     return await responderSeguro(interaction, { content: "Este Swimmer ya fue atrapado o desapareció.", flags: EPHEMERAL_FLAG });
@@ -698,8 +909,9 @@ client.on('interactionCreate', async (interaction) => {
 
                 if (!inventarios[userId]) inventarios[userId] = [];
                 inventarios[userId].push({ nombre: item.nombre, imagen: item.imagen, raridad: item.raridad, valor: item.valor });
+                const nombreLocal = obtenerNombreTraducido(item.nombre, config.idioma);
 
-                return await interaction.update({ content: `✅ ¡Has comprado a **${item.nombre}** por **${item.valor}** 🫧!` }).catch((err) => {
+                return await interaction.update({ content: `✅ ¡Has comprado a **${nombreLocal}** por **${item.valor}** 🫧!` }).catch((err) => {
                     if (err?.code !== 10062) console.error('[Error update shop]:', err?.message || err);
                 });
             }
@@ -770,20 +982,29 @@ client.on('interactionCreate', async (interaction) => {
         }
 
         if (interaction.isModalSubmit() && interaction.customId === 'modal_catch') {
-            const respuesta = interaction.fields.getTextInputValue('input_nombre');
+            const respuesta = interaction.fields.getTextInputValue('input_nombre').trim().toLowerCase();
             if (!personajeActual) return await responderSeguro(interaction, { content: "¡Alguien más lo atrapó antes!", flags: EPHEMERAL_FLAG });
 
-            const nombreValido = respuesta.toLowerCase() === personajeActual.nombre.toLowerCase() || (personajeActual.nombre === "Hammer" && respuesta.toLowerCase() === "martillo");
-            if (nombreValido) {
+            const claveObjetivo = normalizarClaveSwimmer(personajeActual.nombre);
+            const variantesValidas = new Set([
+                personajeActual.nombre.toLowerCase(),
+                ...Object.values(TRADUCCIONES_SWIMMERS[claveObjetivo] || {}).map(v => String(v).toLowerCase())
+            ]);
+            if (personajeActual.nombre === "Hammer") {
+                variantesValidas.add("martillo");
+            }
+
+            if (variantesValidas.has(respuesta)) {
                 if (!inventarios[userId]) inventarios[userId] = [];
                 inventarios[userId].push(personajeActual);
                 const atrapado = personajeActual;
                 personajeActual = null;
 
+                const nombreLocal = obtenerNombreTraducido(atrapado.nombre, config.idioma);
                 const simbolo = obtenerAdjuntoSimbolo(atrapado.nombre);
                 const embedCaptura = new EmbedBuilder()
-                    .setTitle(`¡Swimmer atrapado: ${atrapado.nombre}!`)
-                    .setDescription(`${interaction.user} ha atrapado a **${atrapado.nombre}** (${atrapado.raridad}).`)
+                    .setTitle(`¡Swimmer atrapado: ${nombreLocal}!`)
+                    .setDescription(`${interaction.user} ha atrapado a **${nombreLocal}** (${atrapado.raridad}).`)
                     .setColor('#00ff88');
 
                 const files = [];
